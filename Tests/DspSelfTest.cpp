@@ -66,6 +66,13 @@ int main()
         check (withinCeiling, "SafetyOutputStage respeita o teto brickwall mesmo com picos de +30x");
         check (safety.getSanitizedFaultCount() >= 3, "SafetyOutputStage contabiliza falhas NaN/Inf sanitizadas");
         check (safety.getGainReductionDb() > 1.0f, "SafetyOutputStage registra reducao de ganho do limiter");
+
+        safety.setCeilingDb (std::numeric_limits<float>::quiet_NaN());
+        safety.processBlock (left.data(), right.data(), static_cast<int> (left.size()));
+        bool safeAfterInvalidCeiling = true;
+        for (float sample : left)
+            safeAfterInvalidCeiling = safeAfterInvalidCeiling && std::isfinite (sample) && std::abs (sample) <= 0.995f;
+        check (safeAfterInvalidCeiling, "SafetyOutputStage mantem saida segura com parametro de ceiling NaN");
     }
 
     // 2) Teste de sintese Physical Modeling (guitarra eletrica produz energia real e decai de forma estavel)

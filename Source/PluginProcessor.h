@@ -43,9 +43,12 @@ public:
     // Chamado apenas pela thread da interface; processBlock consome a fila lock-free.
     void queueUiNote (int stringIndex, int midiNote, float velocity) noexcept;
 
-    float getOutputPeakLinear() const noexcept { return engine.getSafetyStage().getPeakLinear(); }
-    float getLimiterGainReductionDb() const noexcept { return engine.getSafetyStage().getGainReductionDb(); }
-    uint64_t getSanitizedFaultCount() const noexcept { return engine.getSafetyStage().getSanitizedFaultCount(); }
+    float getOutputPeakLinear() const noexcept { return outputSafety.getPeakLinear(); }
+    float getLimiterGainReductionDb() const noexcept { return outputSafety.getGainReductionDb(); }
+    uint64_t getSanitizedFaultCount() const noexcept
+    {
+        return engine.getSafetyStage().getSanitizedFaultCount() + outputSafety.getSanitizedFaultCount();
+    }
     int getActiveVoiceCount() const noexcept { return engine.getActiveVoiceCount(); }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -63,6 +66,7 @@ private:
 
     juce::AudioProcessorValueTreeState apvts;
     resonanz::dsp::GuitarSynthEngine engine;
+    resonanz::dsp::SafetyOutputStage outputSafety; // Protecao final, depois de todos os efeitos.
     juce::AbstractFifo uiNoteFifo { 256 };
     std::array<UiNoteEvent, 256> uiNoteEvents {};
 
@@ -103,6 +107,7 @@ private:
     double effectLfoPhase = 0.0;
     float effectLowL = 0.0f, effectLowR = 0.0f;
     std::array<float, 4> phaserL {}, phaserR {};
+    int previousEffectType = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ResonanzGuitarAudioProcessor)
 };

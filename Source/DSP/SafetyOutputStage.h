@@ -53,13 +53,17 @@ public:
 
     void setCeilingDb (float ceilingDb) noexcept
     {
-        const float clampedDb = std::clamp (ceilingDb, -6.0f, -0.1f);
-        ceilingLinear = std::pow (10.0f, clampedDb / 20.0f);
+        // Parametros corrompidos nunca podem contaminar o proprio limitador.
+        const float safeDb = std::isfinite (ceilingDb) ? ceilingDb : -0.3f;
+        const float clampedDb = std::clamp (safeDb, -6.0f, -0.1f);
+        const float linear = std::pow (10.0f, clampedDb / 20.0f);
+        ceilingLinear = std::isfinite (linear) ? std::clamp (linear, 0.1f, 0.995f) : 0.96605f;
     }
 
     void setMode (LimiterMode newMode) noexcept
     {
-        mode = newMode;
+        const int raw = static_cast<int> (newMode);
+        mode = (raw >= 0 && raw <= 2) ? newMode : LimiterMode::LimiterAndSoftClip;
     }
 
     static inline float sanitizeSample (float x, uint64_t& faults) noexcept
