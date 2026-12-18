@@ -181,6 +181,9 @@ void ResonanzGuitarAudioProcessor::prepareToPlay (double sampleRate, int samples
     effectDelayR.assign (delaySize, 0.0f);
     effectWriteIndex = 0;
     effectLfoPhase = 0.0;
+    delayToneL = delayToneR = 0.0f;
+    delaySamplesSmoothed = effectSampleRate * 0.35;
+    reverb.reset();
     effectLowL = effectLowR = 0.0f;
     phaserL.fill (0.0f); phaserR.fill (0.0f);
 }
@@ -193,6 +196,9 @@ void ResonanzGuitarAudioProcessor::releaseResources()
     std::fill (effectDelayL.begin(), effectDelayL.end(), 0.0f);
     std::fill (effectDelayR.begin(), effectDelayR.end(), 0.0f);
     effectWriteIndex = 0; effectLfoPhase = 0.0;
+    delayToneL = delayToneR = 0.0f;
+    delaySamplesSmoothed = effectSampleRate * 0.35;
+    reverb.reset();
     previousEffectType = -1;
     effectLowL = effectLowR = 0.0f;
     phaserL.fill (0.0f); phaserR.fill (0.0f);
@@ -326,7 +332,6 @@ void ResonanzGuitarAudioProcessor::processEffects (juce::AudioBuffer<float>& buf
     if (samples <= 0 || channels <= 0)
         return;
 
-    // Sanitiza a entrada antes que qualquer filtro ou memoria de feedback possa ser contaminada.
     for (int ch = 0; ch < juce::jmin (channels, 2); ++ch)
     {
         auto* data = buffer.getWritePointer (ch);
@@ -341,13 +346,37 @@ void ResonanzGuitarAudioProcessor::processEffects (juce::AudioBuffer<float>& buf
         return;
     }
 
+    // Evita que o conteúdo de um efeito anterior apareça como um ataque fantasma
+    // ao selecionar outro efeito. A limpeza ocorre somente na troca de tipo.
+    if (type != previousEffectType)
+    {
+        std::fill (effectDelayL.begin(), effectDelayL.end(), 0.0f);
+        std::fill (effectDelayR.begin(), effectDelayR.end(), 0.0f);
+        effectWriteIndex = 0;
+        delayToneL = delayToneR = 0.0f;
+        delaySamplesSmoothed = effectSampleRate * static_cast<double> (time);
+        if (type == 4)
+            reverb.reset();
+    }
+
     const float mix = juce::jlimit (0.0f, 1.0f, effectMixParam->load (std::memory_order_relaxed));
     const float amount = juce::jlimit (0.0f, 1.0f, effectAmountParam->load (std::memory_order_relaxed));
     const float rate = juce::jlimit (0.1f, 8.0f, effectRateParam->load (std::memory_order_relaxed));
     const float time = juce::jlimit (0.02f, 1.5f, effectTimeParam->load (std::memory_order_relaxed));
     const auto size = effectDelayL.size();
-    const float feedback = juce::jlimit (0.0f, 0.55f, 0.12f + amount * 0.43f);
     const double phaseInc = juce::MathConstants<double>::twoPi * static_cast<double> (rate) / effectSampleRate;
+
+    if (type == 4)
+    {
+        juce::dsp::Reverb::Parameters rp;
+        rp.roomSize = 0.35f + amount * 0.58f;
+        rp.damping = 0.28f + (1.0f - amount) * 0.48f;
+        rp.wetLevel = 1.0f;
+        rp.dryLevel = 0.0f;
+        rp.width = 0.88f;
+        rp.freezeMode = 0.0f;
+        reverb.setParameters (rp);
+    }
 
     for (int i = 0; i < samples; ++i)
     {
@@ -355,43 +384,75 @@ void ResonanzGuitarAudioProcessor::processEffects (juce::AudioBuffer<float>& buf
         const float inR = channels > 1 && std::isfinite (buffer.getSample (1, i)) ? buffer.getSample (1, i) : inL;
         float wetL = inL, wetR = inR;
         const float lfo = static_cast<float> (0.5 + 0.5 * std::sin (effectLfoPhase));
-        const float drive = 1.0f + amount * (type == 2 ? 34.0f : (type == 1 ? 15.0f : 8.0f));
 
-        if (type >= 1 && type <= 3) // Drive / Fuzz / Overdrive
+        if (type == 1 || type == 2 || type == 3) // Drive / Fuzz / Overdrive
         {
-            const float norm = std::max (std::tanh (drive), 1.0e-6f);
-            const float shapedL = std::tanh (inL * drive) / norm;
-            const float shapedR = std::tanh (inR * drive) / norm;
-            wetL = type == 2 ? std::copysign (std::pow (std::abs (shapedL), 0.58f), shapedL) : shapedL;
-            wetR = type == 2 ? std::copysign (std::pow (std::abs (shapedR), 0.58f), shapedR) : shapedR;
-            if (type == 3) { wetL = 0.72f * wetL + 0.28f * inL; wetR = 0.72f * wetR + 0.28f * inR; }
-        }
-        else if (type == 4 || type == 6) // Reverb / Delay: feedback estritamente limitado
-        {
-            const double seconds = type == 4 ? (0.19 + amount * 0.17) : static_cast<double> (time);
-            const auto delaySamples = static_cast<std::size_t> (juce::jlimit (1.0, static_cast<double> (size - 2), effectSampleRate * seconds));
-            const auto read = (effectWriteIndex + size - delaySamples) % size;
-            const float dL = std::isfinite (effectDelayL[read]) ? effectDelayL[read] : 0.0f;
-            const float dR = std::isfinite (effectDelayR[read]) ? effectDelayR[read] : 0.0f;
-            wetL = dL; wetR = dR;
-            float fb = type == 4 ? juce::jlimit (0.0f, 0.48f, 0.22f + amount * 0.26f) : feedback;
-            if (type == 4)
+            if (type == 3)
             {
-                const auto tapL = (read + size - (static_cast<std::size_t> (effectSampleRate * 0.071) % size)) % size;
-                const auto tapR = (read + size - (static_cast<std::size_t> (effectSampleRate * 0.093) % size)) % size;
-                wetL += (std::isfinite (effectDelayL[tapL]) ? effectDelayL[tapL] : 0.0f) * 0.30f;
-                wetR += (std::isfinite (effectDelayR[tapR]) ? effectDelayR[tapR] : 0.0f) * 0.30f;
+                // Overdrive assimétrico: ganho de entrada, joelho suave e compensação
+                // de volume. Preserva a dinâmica da palhetada sem gerar novos ataques.
+                const float preGain = 2.2f + amount * 13.0f;
+                const float bias = 0.035f + amount * 0.075f;
+                const float norm = std::tanh (preGain * 0.34f);
+                const auto diode = [preGain, bias, norm] (float x) noexcept
+                {
+                    const float driven = x * preGain;
+                    const float positive = std::tanh ((driven + bias) * 1.22f);
+                    const float negative = std::tanh ((driven - bias) * 0.88f);
+                    const float shaped = driven >= 0.0f ? positive : negative;
+                    return juce::jlimit (-1.35f, 1.35f, shaped / juce::jmax (norm, 0.1f));
+                };
+                wetL = diode (inL);
+                wetR = diode (inR);
             }
-            // Cross-feedback limitado e escrita com guarda contra NaN/Inf e runaway.
-            effectDelayL[effectWriteIndex] = juce::jlimit (-2.0f, 2.0f, inL + dR * fb);
-            effectDelayR[effectWriteIndex] = juce::jlimit (-2.0f, 2.0f, inR + dL * fb);
+            else
+            {
+                const float drive = 1.0f + amount * (type == 2 ? 34.0f : 15.0f);
+                const float norm = std::max (std::tanh (drive), 1.0e-6f);
+                const float shapedL = std::tanh (inL * drive) / norm;
+                const float shapedR = std::tanh (inR * drive) / norm;
+                wetL = type == 2 ? std::copysign (std::pow (std::abs (shapedL), 0.58f), shapedL) : shapedL;
+                wetR = type == 2 ? std::copysign (std::pow (std::abs (shapedR), 0.58f), shapedR) : shapedR;
+            }
+        }
+        else if (type == 4) // Reverb difuso (JUCE Schroeder), sem taps de eco destacados
+        {
+            wetL = inL;
+            wetR = inR;
+            reverb.processStereo (&wetL, &wetR, 1);
         }
         else if (type == 5) // Tremolo
         {
             const float gain = 1.0f - amount * 0.92f * lfo;
             wetL = inL * gain; wetR = inR * gain;
         }
-        else if (type == 7) // Phaser: quatro all-pass com estados sanitizados
+        else if (type == 6) // Delay: repetição única e feedback filtrado para ecos macios
+        {
+            const double targetDelay = juce::jlimit (1.0, static_cast<double> (size - 2), effectSampleRate * static_cast<double> (time));
+            // Suaviza mudanças do knob TIME e interpola entre amostras do buffer:
+            // sem saltos de leitura, estalos ou duplicação do ataque original.
+            const double timeSmoothing = 1.0 - std::exp (-1.0 / (effectSampleRate * 0.025));
+            delaySamplesSmoothed += timeSmoothing * (targetDelay - delaySamplesSmoothed);
+            const double readPosition = static_cast<double> (effectWriteIndex + size) - delaySamplesSmoothed;
+            const auto read0 = static_cast<std::size_t> (std::floor (readPosition)) % size;
+            const auto read1 = (read0 + 1) % size;
+            const float fraction = static_cast<float> (readPosition - std::floor (readPosition));
+            const float aL = std::isfinite (effectDelayL[read0]) ? effectDelayL[read0] : 0.0f;
+            const float bL = std::isfinite (effectDelayL[read1]) ? effectDelayL[read1] : 0.0f;
+            const float aR = std::isfinite (effectDelayR[read0]) ? effectDelayR[read0] : 0.0f;
+            const float bR = std::isfinite (effectDelayR[read1]) ? effectDelayR[read1] : 0.0f;
+            const float dL = aL + fraction * (bL - aL);
+            const float dR = aR + fraction * (bR - aR);
+            const float toneCoeff = 0.10f + amount * 0.24f;
+            delayToneL += toneCoeff * (dL - delayToneL);
+            delayToneR += toneCoeff * (dR - delayToneR);
+            wetL = delayToneL;
+            wetR = delayToneR;
+            const float fb = juce::jlimit (0.0f, 0.48f, 0.10f + amount * 0.36f);
+            effectDelayL[effectWriteIndex] = juce::jlimit (-1.8f, 1.8f, inL + delayToneR * fb);
+            effectDelayR[effectWriteIndex] = juce::jlimit (-1.8f, 1.8f, inR + delayToneL * fb);
+        }
+        else if (type == 7) // Phaser
         {
             const float a = 0.15f + 0.72f * lfo;
             float xL = inL, xR = inR;
@@ -418,13 +479,11 @@ void ResonanzGuitarAudioProcessor::processEffects (juce::AudioBuffer<float>& buf
             effectDelayR[effectWriteIndex] = juce::jlimit (-2.0f, 2.0f, inR + dL * fb);
         }
 
-        float outL = inL * (1.0f - mix) + wetL * mix;
-        float outR = inR * (1.0f - mix) + wetR * mix;
-        if (! std::isfinite (outL) || std::abs (outL) < 1.0e-15f) outL = 0.0f;
-        if (! std::isfinite (outR) || std::abs (outR) < 1.0e-15f) outR = 0.0f;
-        // Headroom temporario; o limiter/clipper final determina o teto real de saida.
-        buffer.setSample (0, i, juce::jlimit (-4.0f, 4.0f, outL));
-        if (channels > 1) buffer.setSample (1, i, juce::jlimit (-4.0f, 4.0f, outR));
+        const float outL = inL * (1.0f - mix) + wetL * mix;
+        const float outR = inR * (1.0f - mix) + wetR * mix;
+        buffer.setSample (0, i, juce::jlimit (-4.0f, 4.0f, std::isfinite (outL) ? outL : 0.0f));
+        if (channels > 1)
+            buffer.setSample (1, i, juce::jlimit (-4.0f, 4.0f, std::isfinite (outR) ? outR : 0.0f));
 
         effectWriteIndex = (effectWriteIndex + 1) % size;
         effectLfoPhase += phaseInc;

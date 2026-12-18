@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 #include "DSP/GuitarSynthEngine.h"
 #include "FactoryPresets.h"
 
@@ -103,6 +104,9 @@ private:
     void processEffects (juce::AudioBuffer<float>& buffer) noexcept;
     double effectSampleRate = 44100.0;
     std::vector<float> effectDelayL, effectDelayR;
+    juce::dsp::Reverb reverb;
+    float delayToneL = 0.0f, delayToneR = 0.0f;
+    double delaySamplesSmoothed = 0.0;
     std::size_t effectWriteIndex = 0;
     double effectLfoPhase = 0.0;
     float effectLowL = 0.0f, effectLowR = 0.0f;
