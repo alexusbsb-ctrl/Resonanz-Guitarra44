@@ -354,7 +354,7 @@ void ResonanzGuitarAudioProcessor::processEffects (juce::AudioBuffer<float>& buf
         std::fill (effectDelayR.begin(), effectDelayR.end(), 0.0f);
         effectWriteIndex = 0;
         delayToneL = delayToneR = 0.0f;
-        delaySamplesSmoothed = effectSampleRate * static_cast<double> (time);
+        delaySamplesSmoothed = effectSampleRate * static_cast<double> (juce::jlimit (0.02f, 1.5f, effectTimeParam->load (std::memory_order_relaxed)));
         if (type == 4)
             reverb.reset();
     }
