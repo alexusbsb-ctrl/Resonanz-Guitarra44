@@ -5,6 +5,7 @@
 #include "FactoryPresets.h"
 
 #include <array>
+#include <vector>
 
 class ResonanzGuitarAudioProcessor final : public juce::AudioProcessor
 {
@@ -26,7 +27,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.5; }
+    double getTailLengthSeconds() const override { return 12.0; }
 
     int getNumPrograms() override { return static_cast<int> (resonanz::kFactoryPresets.size()); }
     int getCurrentProgram() override { return currentProgram.load (std::memory_order_relaxed); }
@@ -88,6 +89,20 @@ private:
     std::atomic<float>* outputGainParam = nullptr;
     std::atomic<float>* limiterCeilingParam = nullptr;
     std::atomic<float>* limiterModeParam = nullptr;
+
+    // Cadeia de efeitos aplicada depois do preset/modelagem da guitarra.
+    std::atomic<float>* effectTypeParam = nullptr;
+    std::atomic<float>* effectMixParam = nullptr;
+    std::atomic<float>* effectAmountParam = nullptr;
+    std::atomic<float>* effectRateParam = nullptr;
+    std::atomic<float>* effectTimeParam = nullptr;
+    void processEffects (juce::AudioBuffer<float>& buffer) noexcept;
+    double effectSampleRate = 44100.0;
+    std::vector<float> effectDelayL, effectDelayR;
+    std::size_t effectWriteIndex = 0;
+    double effectLfoPhase = 0.0;
+    float effectLowL = 0.0f, effectLowR = 0.0f;
+    std::array<float, 4> phaserL {}, phaserR {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ResonanzGuitarAudioProcessor)
 };

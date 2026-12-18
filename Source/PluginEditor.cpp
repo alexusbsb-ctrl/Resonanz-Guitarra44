@@ -131,12 +131,19 @@ ResonanzGuitarAudioProcessorEditor::ResonanzGuitarAudioProcessorEditor (Resonanz
         button.onClick = [this, i]
         {
             selectedEffect = i;
+            if (auto* param = processorRef.getAPVTS().getParameter ("effectType"))
+                param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (i)));
             for (int j = 0; j < static_cast<int> (effectButtons.size()); ++j)
                 effectButtons[static_cast<std::size_t> (j)].setToggleState (j == selectedEffect, juce::dontSendNotification);
             repaint();
         };
     }
     effectButtons[0].setToggleState (true, juce::dontSendNotification);
+
+    initKnob (effectMixKnob, "effectMix", "MIX");
+    initKnob (effectAmountKnob, "effectAmount", "DRIVE / DEPTH");
+    initKnob (effectRateKnob, "effectRate", "RATE", " Hz");
+    initKnob (effectTimeKnob, "effectTime", "TIME", " s");
 
     // Os controles da antiga pagina de configuracoes permanecem intactos no projeto,
     // mas ficam ocultos nesta aba que agora apresenta o painel de efeitos.
@@ -216,6 +223,15 @@ void ResonanzGuitarAudioProcessorEditor::timerCallback()
     smoothedGrDb = (grDb > smoothedGrDb) ? grDb : smoothedGrDb * 0.85f;
     sanitizedCount = processorRef.getSanitizedFaultCount();
     activeVoices = processorRef.getActiveVoiceCount();
+    const int effect = juce::jlimit (0, 9, static_cast<int> (std::round (
+        processorRef.getAPVTS().getRawParameterValue ("effectType")->load())));
+    if (effect != selectedEffect)
+    {
+        selectedEffect = effect;
+        for (int i = 0; i < static_cast<int> (effectButtons.size()); ++i)
+            effectButtons[static_cast<std::size_t> (i)].setToggleState (i == selectedEffect, juce::dontSendNotification);
+        repaint();
+    }
     repaint();
 }
 
@@ -315,6 +331,15 @@ void ResonanzGuitarAudioProcessorEditor::resized()
         const int row = i / 5;
         effectButtons[static_cast<std::size_t> (i)].setBounds (64 + col * 154, 142 + row * 92, 138, 58);
     }
+    auto placeEffectKnob = [] (KnobControl& k, int x)
+    {
+        k.label.setBounds (x, 310, 150, 18);
+        k.slider.setBounds (x, 330, 150, 112);
+    };
+    placeEffectKnob (effectMixKnob, 100);
+    placeEffectKnob (effectAmountKnob, 285);
+    placeEffectKnob (effectRateKnob, 470);
+    placeEffectKnob (effectTimeKnob, 655);
 
     auto placeKnob = [controlsOffset] (KnobControl& k, int x, int y, int w, int h)
     {

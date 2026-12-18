@@ -62,6 +62,7 @@ private:
     ResonanzPlaySurface playSurface;
     std::array<juce::TextButton, 10> effectButtons;
     int selectedEffect = 0;
+    KnobControl effectMixKnob, effectAmountKnob, effectRateKnob, effectTimeKnob;
 
     // Secao 1: Physical Modeling & Tone
     KnobControl pickPosKnob, pickupPosKnob, brightnessKnob, dampingKnob, sustainKnob;
